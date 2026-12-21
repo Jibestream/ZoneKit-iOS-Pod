@@ -13,3 +13,4 @@
 #import <JMapZoneKit/JMapZone.h>
 
 #import <JMapZoneKit/JMapZoneLabelPlacementBuilder.h>
+#import <JMapZoneKit/JMapZoneOutlineIndex.h>

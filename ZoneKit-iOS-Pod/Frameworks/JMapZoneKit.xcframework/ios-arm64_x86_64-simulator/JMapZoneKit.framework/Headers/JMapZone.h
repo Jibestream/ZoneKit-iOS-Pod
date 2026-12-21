@@ -13,6 +13,7 @@
 #import "JMapZoneObject.h"
 #import "JMapZoneCollection.h"
 #import "JMapOffSetPolygonConfig.h"
+#import "JMapZoneOutlineIndex.h"
 
 /**
  *  The JMapZoneDelegate model.
@@ -66,11 +67,81 @@
 - (nonnull instancetype)initWithCore:(nonnull JMapJCore *)core andController:(nonnull JMapController *)controller;
 
 /**
+ *  Whether JMapZones created from now on start with zone outlines enabled. Existing JMapZones keep
+ *  their setting. Lets an app turn outlines on once (from a feature flag, say) for every JMapZone
+ *  it creates. Default NO.
+ */
+@property (class, nonatomic, assign) BOOL defaultZoneOutlinesEnabled;
+
+/**
+ *  Whether `getZones:` also loads the JACS zone outlines (`/zone/outlines`). When on, a zone JACS
+ *  outlined on a map is drawn, bounded, labelled and hit-tested by its outlined parts there; every
+ *  other zone keeps the waypoint hull, and if the outlines request fails every zone keeps it.
+ *  Outlines are loaded once per venue. Turning this off drops the loaded outlines. Default:
+ *  `defaultZoneOutlinesEnabled` at creation.
+ */
+@property (nonatomic, assign) BOOL zoneOutlinesEnabled;
+
+/**
+ *  Bumped by every successful `getZones:` and whenever zone outlines arrive or change after it, so
+ *  hosts can key anything they cache from zone geometry (membership, label placements) on it.
+ */
+@property (atomic, assign, readonly) NSUInteger zoneDataVersion;
+
+/**
  *  Get Zones
  *
- *  @param completionHandler returns error if error has occured with network request
+ *  @param completionHandler returns error if error has occured with network request. With zone
+ *         outlines enabled, the venue's first load waits up to 2.5 s for the outlines; outlines
+ *         that arrive later are applied and announced through `onZoneOutlinesChange:`. An outlines
+ *         failure is never reported here: zones keep the waypoint hull. It may run on the main
+ *         queue (when the wait for outlines ends) or on the queue the core's network request
+ *         answers on, so hop to the main queue before touching UI. It is not called if the
+ *         JMapZone is released before the zones arrive; once they have arrived it is still called,
+ *         even if the JMapZone is released while waiting for the outlines.
  */
-- (void)getZones:(void(^)(JMapError* _Nullable error))completionHandler;
+- (void)getZones:(void(^ _Nonnull)(JMapError* _Nullable error))completionHandler;
+
+/**
+ *  Asks JACS for the zone outlines again, without reloading zones. Does nothing (and completes with
+ *  no error) when outlines are off. Unlike `getZones:` it asks even within the back-off after a
+ *  failed request; a failure keeps the outlines already loaded. Outlines that change are announced
+ *  through `onZoneOutlinesChange:`.
+ *
+ *  @param completion Runs on the main queue with the request's error, if any.
+ */
+- (void)refreshZoneOutlines:(nullable void(^)(JMapError * _Nullable error))completion;
+
+/**
+ *  Calls `listener` on the main queue whenever zone outlines arrive or change after `getZones:` has
+ *  stopped waiting for them (a slow first answer, or `refreshZoneOutlines:`), so the host can redraw
+ *  zones and labels and rebuild anything it derived from zone membership. If the zones themselves
+ *  are slower than the outlines wait, a listener can run before the `getZones:` completion.
+ *
+ *  @return A block that stops the listener; call it when the host is torn down.
+ */
+- (void (^ _Nonnull)(void))onZoneOutlinesChange:(void (^ _Nonnull)(JMapZone * _Nonnull zoneKit))listener
+    NS_SWIFT_NAME(onZoneOutlinesChange(_:));
+
+/**
+ *  Whether a zone is drawn from JACS outlines on a map (outlines enabled and loaded, and at least
+ *  one part of the zone outlined there).
+ */
+- (BOOL)isZoneOutlined:(nonnull JMapZoneObject *)zone onMap:(nonnull JMapMap *)map;
+
+/**
+ *  The exterior rings of a zone's outlined parts on a map, in map units, one per outline polygon;
+ *  nil when the zone is not outlined there (see `getPolygonOfZone:onMap:` for the waypoint hull).
+ */
+- (nullable NSArray<NSArray<NSValue *> *> *)getOutlineRingsOfZone:(nonnull JMapZoneObject *)zone onMap:(nonnull JMapMap *)map;
+
+/**
+ *  The waypoint ids JACS counts as the zone's members on a map (its desks, across every part), or
+ *  nil when JACS sent no outline for the zone there, in which case callers keep their own (hull)
+ *  membership. Non-nil (possibly empty) means: use these ids plus the waypoints inside
+ *  `getOutlineRingsOfZone:onMap:`.
+ */
+- (nullable NSArray<NSNumber *> *)getOutlineMemberWaypointIdsOfZone:(nonnull JMapZoneObject *)zone onMap:(nonnull JMapMap *)map;
 
 #pragma mark Get With Zone Methods
 
@@ -133,7 +204,7 @@
 - (CGPoint)getCentroidOfZone:(nonnull JMapZoneObject *)zone onMap:(nonnull JMapMap*)map;
 
 /**
- *  Get Bounds Of Zone
+ *  Get Bounds Of Zone. For a zone outlined on the map, the bounds of its outlined parts.
  *
  *  @param zone JMapZoneObject to retrieve the bound
  *  @param map JMapMap object to retrieve the bound
@@ -151,7 +222,8 @@
 - (void)highlightUnitsInZone:(nonnull JMapZoneObject *)zone withStyle:(nonnull JMapStyle*)style;
 
 /**
- *  Get Polygon Of Zone
+ *  Get Polygon Of Zone: the waypoint hull, also for a zone outlined on the map (its drawn shapes
+ *  are its outlined parts, see `getOutlineRingsOfZone:onMap:`).
  *
  *  @param zone JMapZoneObject to get polygon from
  *  @param map JMapMap object to get the polygon
@@ -184,7 +256,8 @@
  *  @param zone JMapZoneObject to draw
  *  @param map JMapMap object to draw the polygon
  *  @param style optional JMapStyle object to set the styling of the zone on the map
- *  @param offset offset value to expand the polygon (if > 0, expands outward from centroid)
+ *  @param offset offset value to expand the polygon (if > 0, expands outward from centroid). Not
+ *         applied to a zone drawn from JACS outlines: those are final.
  */
 - (void)drawPolygonOfZone:(nonnull JMapZoneObject *)zone onMap:(nonnull JMapMap *)map withStyle:(nullable JMapStyle *)style offset:(float)offset;
 
@@ -198,6 +271,9 @@
  *  @param map JMapMap object to draw the polygon
  *  @param style optional JMapStyle object to set the styling of the inner polygon on the map
  *  @param strokeConfig optional JMapOffSetPolygonConfig object to configure the outer polygon stroke (if nil or offset <= 0, only inner polygon is drawn)
+ *
+ *  A zone drawn from JACS outlines is not moved out: its outlined parts carry the stroke themselves,
+ *  with square (miter) corners.
  */
 - (void)drawPolygonOfZone:(nonnull JMapZoneObject *)zone onMap:(nonnull JMapMap *)map withStyle:(nullable JMapStyle *)style strokeConfig:(nullable JMapOffSetPolygonConfig *)strokeConfig;
 

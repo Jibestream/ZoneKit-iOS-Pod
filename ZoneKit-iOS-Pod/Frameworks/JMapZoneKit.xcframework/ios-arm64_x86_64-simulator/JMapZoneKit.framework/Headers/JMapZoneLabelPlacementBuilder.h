@@ -11,6 +11,7 @@
 #import <JMapRenderingKit/JMapRenderingKit.h>
 
 @class JMapZoneObject;
+@class JMapZoneOutlinePart;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -74,6 +75,23 @@ typedef JMapWaypoint * _Nullable (^JMapZoneWaypointResolver)(NSNumber *waypointI
 + (NSArray<JMapZoneLabelPlacement *> *)placementsForZone:(nullable JMapZoneObject *)zone
                                                    onMap:(nullable JMapMap *)map
                                          resolveWaypoint:(JMapZoneWaypointResolver)resolveWaypoint
+                                              fontFamily:(nullable NSString *)fontFamily
+                                               textColor:(nullable UIColor *)textColor;
+
+/**
+ *  As `placementsForZone:onMap:resolveWaypoint:fontFamily:textColor:`, for a zone JACS outlined.
+ *
+ *  When no tagged group yields a label, each outlined part with a label anchor gets its own
+ *  placement, tagged with the part's `labelTag` and sized to the larger side of the part's bounds,
+ *  so a zone split into several parts is named once per part. With no such part, the waypoint
+ *  fallback applies as before.
+ *
+ *  @param outlineParts The zone's outlined parts on this map, or nil when it is not outlined.
+ */
++ (NSArray<JMapZoneLabelPlacement *> *)placementsForZone:(nullable JMapZoneObject *)zone
+                                                   onMap:(nullable JMapMap *)map
+                                         resolveWaypoint:(JMapZoneWaypointResolver)resolveWaypoint
+                                            outlineParts:(nullable NSArray<JMapZoneOutlinePart *> *)outlineParts
                                               fontFamily:(nullable NSString *)fontFamily
                                                textColor:(nullable UIColor *)textColor;
 
